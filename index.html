@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Run Girl Run! Day & Night</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #333;
+            font-family: 'Press Start 2P', cursive, monospace;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        /* UI 顯示 */
+        #ui-bar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 15px 20px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: space-between;
+            color: #fff;
+            text-shadow: 2px 2px #000;
+            font-size: 16px;
+            z-index: 10;
+            pointer-events: none;
+        }
+        .ui-group {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .ui-label {
+            color: #ffcc00;
+            font-size: 10px;
+            margin-bottom: 5px;
+            text-shadow: 1px 1px #000;
+        }
+
+        /* 跳躍按鈕 */
+        #jump-btn {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            width: 100px;
+            height: 100px;
+            background: rgba(255, 255, 255, 0.4);
+            border: 4px solid #fff;
+            border-radius: 50%;
+            color: #fff;
+            font-family: 'Press Start 2P';
+            font-size: 14px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 15;
+            user-select: none;
+            cursor: pointer;
+            pointer-events: auto; 
+            text-shadow: 1px 1px #000;
+        }
+        #jump-btn:active {
+            background: rgba(255, 255, 255, 0.8);
+            color: #333;
+            transform: scale(0.95);
+        }
+
+        /* 覆蓋畫面 */
+        #overlay-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 20;
+            text-align: center;
+        }
+        
+        #overlay-screen h1 {
+             font-size: 28px;
+             color: #ff69b4;
+             text-shadow: 4px 4px #000;
+             margin-bottom: 10px;
+             line-height: 1.5;
+        }
+        
+        .mode-btn {
+            margin: 10px;
+            padding: 20px 40px;
+            font-family: 'Press Start 2P', cursive;
+            font-size: 18px;
+            border: 4px solid #fff;
+            cursor: pointer;
+            transition: 0.2s;
+            min-width: 220px;
+        }
+        #btn-easy { background-color: #4CAF50; color: white; }
+        #btn-hard { background-color: #f44336; color: white; }
+        #restart-btn { display: none; background-color: #ffeb3b; color: #000; margin-top: 20px; }
+        
+        .hidden { display: none !important; }
+        
+        .controls-hint {
+            margin: 20px 0;
+            color: #ccc;
+            font-size: 10px;
+            line-height: 1.6;
+            border: 1px dashed #666;
+            padding: 10px;
+        }
+
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="ui-bar">
+            <div class="ui-group" style="align-items: flex-start;">
+                <div class="ui-label">MODE</div>
+                <div id="ui-mode">WAITING</div>
+            </div>
+            <div class="ui-group">
+                <div class="ui-label">SURVIVED</div>
+                <div id="ui-timer">0.0s</div>
+            </div>
+            <div class="ui-group" style="align-items: flex-end;">
+                <div class="ui-label">SPEED</div>
+                <div id="ui-speed">0 KMH</div>
+            </div>
+        </div>
+        
+        <div id="jump-btn">JUMP</div>
+
+        <div id="overlay-screen">
+            <h1>RUN GIRL RUN!<br><span style="font-size:14px; color:#fff;">DAYTIME EDITION</span></h1>
+            
+            <div id="start-menu">
+                <div class="controls-hint">
+                    RIGHT HAND: DRAG TO MOVE<br>
+                    LEFT HAND: TAP BUTTON TO JUMP<br>
+                    <span style="color:#ffff00">JUMP OVER ENEMIES!</span>
+                </div>
+                <button id="btn-easy" class="mode-btn">EASY MODE</button>
+                <br>
+                <button id="btn-hard" class="mode-btn">HARD MODE</button>
+            </div>
+
+            <div id="game-over-menu" class="hidden">
+                <h2 style="color:red;">GAME OVER</h2>
+                <p>YOU SURVIVED:</p>
+                <div id="result-time">0.00 Seconds</div>
+                <button id="restart-btn" class="mode-btn">TRY AGAIN</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // ==========================================
+        // 遊戲參數
+        // ==========================================
+        const ROAD_WIDTH = 14; 
+        const LANE_WIDTH = ROAD_WIDTH / 3; 
+        const SPAWN_DISTANCE = 200; 
+        const BASE_SPEED = 30; 
+        
+        const GRAVITY = 60; 
+        const JUMP_FORCE = 22; 
+        const GROUND_Y = 1.25; 
+
+        // 狀態
+        let gameState = 'start'; 
+        let gameMode = 'easy';   
+        let elapsedTime = 0;
+        let currentWorldSpeed = BASE_SPEED;
+        let lastSpawnTime = 0;
+        
+        // 物理
+        let playerY = GROUND_Y;
+        let playerVelocityY = 0;
+        let isJumping = false;
+        
+        // 控制
+        let isDragging = false;
+        let previousMouseX = 0;
+        
+        // Three.js
+        let scene, camera, renderer, clock;
+        let playerSprite;
+        let roadMesh, roadMaterial;
+        let grassMeshL, grassMeshR; // 草地
+        let clouds = []; // 雲朵
+        let enemies = [];
+        let playerTexture, enemyTexture, cloudTexture;
+
+        // UI
+        const uiTimer = document.getElementById('ui-timer');
+        const uiSpeed = document.getElementById('ui-speed');
+        const uiMode = document.getElementById('ui-mode');
+        const overlayScreen = document.getElementById('overlay-screen');
+        const startMenu = document.getElementById('start-menu');
+        const gameOverMenu = document.getElementById('game-over-menu');
+        const resultTimeDisplay = document.getElementById('result-time');
+        const btnEasy = document.getElementById('btn-easy');
+        const btnHard = document.getElementById('btn-hard');
+        const btnRestart = document.getElementById('restart-btn');
+        const btnJump = document.getElementById('jump-btn');
+        const gameContainer = document.getElementById('game-container');
+
+        // ==========================================
+        // 1. Sprite 生成 (Canvas 繪圖)
+        // ==========================================
+        
+        function generatePlayerTexture() {
+            const size = 512;
+            const canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            // 身體
+            ctx.fillStyle = '#cc0000'; ctx.beginPath(); ctx.ellipse(180, 300, 30, 60, -0.5, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(332, 300, 30, 60, 0.5, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(256, 320, 60, 80, 0, 0, Math.PI*2); ctx.fill();
+
+            // 腿
+            ctx.fillStyle = '#ffccaa'; ctx.fillRect(220, 380, 25, 60); ctx.fillRect(265, 380, 25, 60);
+            ctx.fillStyle = '#cc0000'; ctx.fillRect(215, 430, 35, 20); ctx.fillRect(260, 430, 35, 20);
+
+            // 頭髮
+            ctx.fillStyle = '#663399'; ctx.beginPath(); ctx.arc(256, 220, 90, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(190, 260, 40, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(322, 260, 40, 0, Math.PI*2); ctx.fill();
+
+            // 帽子
+            ctx.fillStyle = '#ff69b4'; ctx.beginPath(); ctx.arc(256, 180, 85, Math.PI, 0); 
+            ctx.lineTo(341, 180); ctx.bezierCurveTo(341, 230, 171, 230, 171, 180); ctx.fill();
+            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(256, 140, 5, 0, Math.PI*2); ctx.fill();
+
+            // 翅膀
+            ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#cccccc'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(170, 160); ctx.quadraticCurveTo(120, 120, 130, 200); ctx.quadraticCurveTo(160, 190, 170, 160); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(342, 160); ctx.quadraticCurveTo(392, 120, 382, 200); ctx.quadraticCurveTo(352, 190, 342, 160); ctx.fill(); ctx.stroke();
+
+            // 手套
+            ctx.fillStyle = '#ffd700'; ctx.beginPath(); ctx.arc(150, 320, 20, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(362, 320, 20, 0, Math.PI*2); ctx.fill();
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function generateEnemyTexture() {
+            const size = 512;
+            const canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#654321'; 
+            ctx.beginPath(); ctx.moveTo(256, 50); ctx.quadraticCurveTo(350, 150, 320, 250); ctx.lineTo(192, 250); ctx.quadraticCurveTo(162, 150, 256, 50); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(256, 320, 110, 100, 0, 0, Math.PI*2); ctx.fill();
+
+            ctx.fillStyle = '#ffe0bd'; ctx.beginPath(); ctx.arc(256, 220, 60, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(235, 210, 8, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(277, 210, 8, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#ffaaaa'; ctx.beginPath(); ctx.arc(220, 225, 10, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(292, 225, 10, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(256, 230, 10, 0, Math.PI, false); ctx.stroke();
+
+            ctx.fillStyle = '#4e342e'; 
+            for(let i=0; i<6; i++) {
+                const x = 200 + Math.random() * 112;
+                const y = 300 + Math.random() * 100;
+                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x+10, y+15); ctx.lineTo(x-10, y+15); ctx.fill();
+            }
+            ctx.beginPath(); ctx.moveTo(256, 350); ctx.lineTo(280, 390); ctx.lineTo(232, 390); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(245, 380, 3, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(267, 380, 3, 0, Math.PI*2); ctx.fill();
+
+            ctx.fillStyle = '#fff'; 
+            ctx.beginPath(); ctx.arc(150, 320, 20, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(362, 320, 20, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(220, 420, 25, 15, 0, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(292, 420, 25, 15, 0, 0, Math.PI*2); ctx.fill();
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // 簡單的雲朵貼圖
+        function generateCloudTexture() {
+            const size = 128;
+            const canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.beginPath();
+            ctx.arc(64, 64, 40, 0, Math.PI*2);
+            ctx.arc(40, 64, 30, 0, Math.PI*2);
+            ctx.arc(88, 64, 30, 0, Math.PI*2);
+            ctx.arc(64, 40, 30, 0, Math.PI*2);
+            ctx.fill();
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // ==========================================
+        // 初始化
+        // ==========================================
+        function init() {
+            clock = new THREE.Clock();
+            scene = new THREE.Scene();
+            
+            // ★★★ 設定場景：藍天白雲 ★★★
+            const skyColor = new THREE.Color(0x87CEEB); // Sky Blue
+            scene.background = skyColor;
+            scene.fog = new THREE.Fog(skyColor, 50, SPAWN_DISTANCE);
+
+            // 調整攝影機位置：朝向 Z 正向
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
+            camera.position.set(0, 3, -7); 
+            camera.lookAt(0, 0, 10); 
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            gameContainer.appendChild(renderer.domElement);
+
+            playerTexture = generatePlayerTexture();
+            enemyTexture = generateEnemyTexture();
+            cloudTexture = generateCloudTexture();
+
+            createEnvironment(); // 地板與雲
+            createPlayer();
+            
+            // --- 事件監聽 ---
+            window.addEventListener('resize', onWindowResize, false);
+            
+            window.addEventListener('mousedown', onMouseDown, false);
+            window.addEventListener('mouseup', onMouseUp, false);
+            window.addEventListener('mousemove', onMouseMove, false);
+            
+            gameContainer.addEventListener('touchstart', onTouchStartMove, {passive: false});
+            gameContainer.addEventListener('touchend', onMouseUp, false);
+            gameContainer.addEventListener('touchmove', onTouchMove, {passive: false});
+
+            btnJump.addEventListener('mousedown', (e) => { e.stopPropagation(); jump(); });
+            btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); jump(); });
+
+            btnEasy.addEventListener('click', (e) => { e.stopPropagation(); startGame('easy'); });
+            btnHard.addEventListener('click', (e) => { e.stopPropagation(); startGame('hard'); });
+            btnRestart.addEventListener('click', (e) => { e.stopPropagation(); resetMenu(); });
+
+            renderer.setAnimationLoop(gameLoop);
+        }
+
+        // ==========================================
+        // 場景物件
+        // ==========================================
+
+        function createEnvironment() {
+            // 1. 柏油路 (深灰色)
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#333333'; ctx.fillRect(0,0,64,64); // 深灰底
+            ctx.fillStyle = '#444444'; ctx.fillRect(0,0,64,4); // 微微的紋理
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(21, 0, 2, 20); ctx.fillRect(42, 0, 2, 20); // 白線
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.repeat.set(ROAD_WIDTH/2, 40); 
+            texture.magFilter = THREE.NearestFilter; 
+
+            roadMaterial = new THREE.MeshBasicMaterial({ map: texture });
+            const geometry = new THREE.PlaneGeometry(ROAD_WIDTH, SPAWN_DISTANCE * 2);
+            roadMesh = new THREE.Mesh(geometry, roadMaterial);
+            roadMesh.rotation.x = -Math.PI / 2;
+            roadMesh.position.z = SPAWN_DISTANCE / 2;
+            scene.add(roadMesh);
+
+            // 2. 兩側綠色草地
+            const grassGeo = new THREE.PlaneGeometry(200, SPAWN_DISTANCE * 2);
+            const grassMat = new THREE.MeshBasicMaterial({ color: 0x4CAF50 }); // Green
+            
+            grassMeshL = new THREE.Mesh(grassGeo, grassMat);
+            grassMeshL.rotation.x = -Math.PI / 2;
+            grassMeshL.position.set(-ROAD_WIDTH/2 - 100, -0.1, SPAWN_DISTANCE/2); // 稍微低於路面
+            scene.add(grassMeshL);
+
+            grassMeshR = grassMeshL.clone();
+            grassMeshR.position.x = ROAD_WIDTH/2 + 100;
+            scene.add(grassMeshR);
+
+            // 3. 天空中的雲
+            for(let i=0; i<10; i++) {
+                const mat = new THREE.SpriteMaterial({ map: cloudTexture, transparent: true, opacity: 0.7 });
+                const cloud = new THREE.Sprite(mat);
+                cloud.scale.set(10, 10, 1);
+                // 隨機分佈
+                cloud.position.set(
+                    (Math.random() - 0.5) * 100,
+                    15 + Math.random() * 10, // 高度
+                    Math.random() * SPAWN_DISTANCE
+                );
+                scene.add(cloud);
+                clouds.push(cloud);
+            }
+        }
+
+        function createPlayer() {
+            const material = new THREE.SpriteMaterial({ map: playerTexture });
+            playerSprite = new THREE.Sprite(material);
+            playerSprite.scale.set(2.5, 2.5, 1); 
+            playerSprite.position.set(0, GROUND_Y, 0); 
+            scene.add(playerSprite);
+        }
+
+        function createEnemy(laneIndex) {
+            const material = new THREE.SpriteMaterial({ map: enemyTexture });
+            const enemy = new THREE.Sprite(material);
+            enemy.scale.set(4.5, 4.5, 1); // 巨大化
+            
+            const xPos = (laneIndex - 1) * LANE_WIDTH;
+            enemy.position.set(xPos, 2.25, SPAWN_DISTANCE);
+            
+            enemy.userData = {
+                initX: xPos,
+                jitterPhase: Math.random() * Math.PI * 2, 
+                jitterSpeedMulti: 1 + Math.random() 
+            };
+
+            scene.add(enemy);
+            enemies.push(enemy);
+        }
+
+        // ==========================================
+        // 操控邏輯
+        // ==========================================
+        
+        function jump() {
+            if (gameState === 'playing' && !isJumping) {
+                playerVelocityY = JUMP_FORCE;
+                isJumping = true;
+            }
+        }
+
+        function onMouseDown(e) { 
+            if(gameState === 'playing' && e.target !== btnJump) { 
+                isDragging = true; 
+                previousMouseX = e.clientX; 
+            } 
+        }
+        function onTouchStartMove(e) { 
+            if(gameState === 'playing' && e.target !== btnJump) { 
+                isDragging = true; 
+                for(let i=0; i<e.touches.length; i++) {
+                    if(e.touches[i].target !== btnJump) {
+                        previousMouseX = e.touches[i].clientX;
+                        break;
+                    }
+                }
+            } 
+        }
+        function onMouseUp() { isDragging = false; }
+        
+        function onMouseMove(e) { movePlayerInput(e.clientX); }
+        function onTouchMove(e) { 
+             if(gameState !== 'playing') return;
+             for(let i=0; i<e.touches.length; i++) {
+                 if(e.touches[i].target !== btnJump) {
+                     movePlayerInput(e.touches[i].clientX);
+                     break;
+                 }
+             }
+        }
+
+        // ★★★ 修正移動方向：由於攝影機看向 Z 正向，X軸是反的，這裡改用減法修正 ★★★
+        function movePlayerInput(clientX) {
+            if (!isDragging) return;
+            const deltaX = clientX - previousMouseX;
+            previousMouseX = clientX;
+            
+            const sensitivity = 0.05;
+            // 原本是 +=，現在改為 -=，使螢幕右移對應主角右移
+            playerSprite.position.x -= deltaX * sensitivity;
+
+            const boundary = ROAD_WIDTH / 2 - 1;
+            playerSprite.position.x = Math.max(-boundary, Math.min(boundary, playerSprite.position.x));
+        }
+
+        // ==========================================
+        // 遊戲主循環
+        // ==========================================
+
+        function startGame(mode) {
+            gameMode = mode;
+            gameState = 'playing';
+            
+            overlayScreen.style.display = 'none'; 
+            startMenu.classList.add('hidden');
+            gameOverMenu.classList.add('hidden');
+            btnRestart.style.display = 'none';
+            
+            elapsedTime = 0;
+            currentWorldSpeed = BASE_SPEED;
+            
+            playerSprite.position.x = 0;
+            playerY = GROUND_Y;
+            playerVelocityY = 0;
+            isJumping = false;
+            playerSprite.position.y = playerY;
+
+            uiMode.innerText = mode.toUpperCase();
+            
+            enemies.forEach(e => scene.remove(e));
+            enemies = [];
+            
+            clock.start();
+        }
+
+        function resetMenu() {
+            gameState = 'start';
+            overlayScreen.style.display = 'flex';
+            gameOverMenu.classList.add('hidden');
+            startMenu.classList.remove('hidden');
+            uiMode.innerText = "WAITING";
+            uiTimer.innerText = "0.0s";
+            uiSpeed.innerText = "0 KMH";
+        }
+
+        function gameOver() {
+            gameState = 'gameover';
+            overlayScreen.style.display = 'flex';
+            startMenu.classList.add('hidden');
+            gameOverMenu.classList.remove('hidden');
+            resultTimeDisplay.innerText = elapsedTime.toFixed(2) + " Seconds";
+            btnRestart.style.display = 'inline-block';
+        }
+
+        function gameLoop() {
+            const delta = clock.getDelta();
+
+            if (gameState === 'playing') {
+                elapsedTime += delta;
+                
+                updatePhysics(delta);
+                updateDifficulty(delta);
+                
+                // 地板滾動
+                roadMaterial.map.offset.y -= currentWorldSpeed * delta * 0.05;
+                
+                // 雲朵簡單移動效果
+                clouds.forEach(c => {
+                    c.position.z -= (currentWorldSpeed * 0.5) * delta;
+                    if(c.position.z < -10) c.position.z = SPAWN_DISTANCE;
+                });
+
+                spawnManager(elapsedTime);
+                updateEnemies(delta);
+
+                uiTimer.innerText = elapsedTime.toFixed(1) + "s";
+                uiSpeed.innerText = Math.round(currentWorldSpeed * 3) + " KMH";
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function updatePhysics(delta) {
+            if (isJumping) {
+                playerVelocityY -= GRAVITY * delta;
+                playerY += playerVelocityY * delta;
+
+                if (playerY <= GROUND_Y) {
+                    playerY = GROUND_Y;
+                    playerVelocityY = 0;
+                    isJumping = false;
+                }
+                playerSprite.position.y = playerY;
+            }
+        }
+
+        function updateDifficulty(delta) {
+            if (gameMode === 'easy') {
+                currentWorldSpeed = BASE_SPEED + (elapsedTime * 0.5); 
+            } else {
+                const factor = Math.pow(1.15, elapsedTime / 10);
+                currentWorldSpeed = BASE_SPEED * factor;
+            }
+        }
+
+        function spawnManager(time) {
+            let interval = 2.0 * (BASE_SPEED / currentWorldSpeed);
+            if (gameMode === 'hard') interval *= 0.9; 
+
+            if (time - lastSpawnTime > interval) {
+                const lane = Math.floor(Math.random() * 3); 
+                createEnemy(lane);
+                lastSpawnTime = time;
+            }
+        }
+
+        function updateEnemies(delta) {
+            const hitWidth = 2.0; 
+            const hitDepth = 1.0; 
+            const enemyTopY = 4.0; 
+
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                enemy.position.z -= currentWorldSpeed * delta;
+
+                // ★★★ 修正 Hard 模式：將頻率與速度減半 ★★★
+                if (gameMode === 'hard') {
+                    // 原本是 3 + ..., 現在減半為 1.5 + ...
+                    const jitterFreq = 1.5 + (elapsedTime * 0.05); 
+                    const amplitude = 3.5; 
+                    
+                    const offsetX = Math.sin(elapsedTime * jitterFreq * enemy.userData.jitterSpeedMulti + enemy.userData.jitterPhase) * amplitude;
+                    
+                    enemy.position.x = enemy.userData.initX + offsetX;
+                    
+                    const limit = ROAD_WIDTH/2;
+                    enemy.position.x = Math.max(-limit, Math.min(limit, enemy.position.x));
+                }
+
+                if (Math.abs(enemy.position.z - playerSprite.position.z) < hitDepth) {
+                    if (Math.abs(enemy.position.x - playerSprite.position.x) < hitWidth) {
+                        if (playerSprite.position.y < enemyTopY) {
+                            gameOver();
+                        }
+                    }
+                }
+
+                if (enemy.position.z < -10) {
+                    scene.remove(enemy);
+                    enemies.splice(i, 1);
+                }
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        init();
+
+    </script>
+</body>
+</html>
