@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Run Girl Run! Day & Night</title>
+    <title>Run Girl Run! Debug Edition</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
 
@@ -48,6 +48,26 @@
             font-size: 10px;
             margin-bottom: 5px;
             text-shadow: 1px 1px #000;
+        }
+
+        /* 判定框調整拉桿區域 */
+        #debug-panel {
+            position: absolute;
+            top: 80px;
+            left: 20px;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border: 2px solid #00ffff;
+            color: #00ffff;
+            font-size: 10px;
+            pointer-events: auto;
+            text-align: left;
+        }
+        #debug-panel input {
+            width: 150px;
+            margin-top: 5px;
+            cursor: pointer;
         }
 
         /* 跳躍按鈕 */
@@ -132,6 +152,10 @@
 </head>
 <body>
     <div id="game-container">
+        <audio id="bgm" loop>
+            <source src="a.mp3" type="audio/mpeg">
+        </audio>
+
         <div id="ui-bar">
             <div class="ui-group" style="align-items: flex-start;">
                 <div class="ui-label">MODE</div>
@@ -146,17 +170,25 @@
                 <div id="ui-speed">0 KMH</div>
             </div>
         </div>
+
+        <div id="debug-panel">
+            <label for="hitbox-slider">PLAYER HITBOX WIDTH</label><br>
+            <input type="range" id="hitbox-slider" min="0.5" max="3.0" step="0.1" value="1.5">
+            <br>
+            <span id="hitbox-value">1.5</span>
+        </div>
         
         <div id="jump-btn">JUMP</div>
 
         <div id="overlay-screen">
-            <h1>RUN GIRL RUN!<br><span style="font-size:14px; color:#fff;">DAYTIME EDITION</span></h1>
+            <h1>RUN GIRL RUN!<br><span style="font-size:14px; color:#fff;">HITBOX DEBUG EDITION</span></h1>
             
             <div id="start-menu">
                 <div class="controls-hint">
                     RIGHT HAND: DRAG TO MOVE<br>
                     LEFT HAND: TAP BUTTON TO JUMP<br>
-                    <span style="color:#ffff00">JUMP OVER ENEMIES!</span>
+                    <span style="color:#00ffff">CYAN BOX = YOUR HITBOX</span><br>
+                    <span style="color:#ffff00">YELLOW BOX = ENEMY HITBOX</span>
                 </div>
                 <button id="btn-easy" class="mode-btn">EASY MODE</button>
                 <br>
@@ -186,6 +218,17 @@
         const GRAVITY = 60; 
         const JUMP_FORCE = 22; 
         const GROUND_Y = 1.25; 
+        const PLAYER_BOUNDARY = 5.0; 
+
+        // 碰撞參數 (初始值)
+        // 怪物寬度設定為 4.0，略小於 7.0 的縮放，讓邊緣稍微寬容一點點
+        const ENEMY_HIT_WIDTH = 4.0; 
+        const ENEMY_HIT_HEIGHT = 5.0; 
+        const ENEMY_HIT_DEPTH = 1.0;
+        
+        let playerHitWidth = 1.5; // 由拉桿控制
+        const PLAYER_HIT_HEIGHT = 2.5;
+        const PLAYER_HIT_DEPTH = 0.5;
 
         // 狀態
         let gameState = 'start'; 
@@ -206,13 +249,13 @@
         // Three.js
         let scene, camera, renderer, clock;
         let playerSprite;
+        let playerBoxHelper; // 主角判定框視覺化
         let roadMesh, roadMaterial;
-        let grassMeshL, grassMeshR; // 草地
-        let clouds = []; // 雲朵
+        let clouds = []; 
         let enemies = [];
         let playerTexture, enemyTexture, cloudTexture;
 
-        // UI
+        // UI & Audio
         const uiTimer = document.getElementById('ui-timer');
         const uiSpeed = document.getElementById('ui-speed');
         const uiMode = document.getElementById('ui-mode');
@@ -225,11 +268,16 @@
         const btnRestart = document.getElementById('restart-btn');
         const btnJump = document.getElementById('jump-btn');
         const gameContainer = document.getElementById('game-container');
+        const bgm = document.getElementById('bgm');
+        
+        // Debug UI
+        const hitboxSlider = document.getElementById('hitbox-slider');
+        const hitboxValue = document.getElementById('hitbox-value');
 
         // ==========================================
         // 1. Sprite 生成 (Canvas 繪圖)
         // ==========================================
-        
+
         function generatePlayerTexture() {
             const size = 512;
             const canvas = document.createElement('canvas');
@@ -273,38 +321,60 @@
             canvas.width = size; canvas.height = size;
             const ctx = canvas.getContext('2d');
 
+            // 身體輪廓
             ctx.fillStyle = '#654321'; 
-            ctx.beginPath(); ctx.moveTo(256, 50); ctx.quadraticCurveTo(350, 150, 320, 250); ctx.lineTo(192, 250); ctx.quadraticCurveTo(162, 150, 256, 50); ctx.fill();
-            ctx.beginPath(); ctx.ellipse(256, 320, 110, 100, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); 
+            ctx.moveTo(256, 50); 
+            ctx.quadraticCurveTo(400, 150, 380, 280); 
+            ctx.lineTo(132, 280); 
+            ctx.quadraticCurveTo(112, 150, 256, 50); 
+            ctx.fill();
+            ctx.beginPath(); ctx.ellipse(256, 320, 160, 110, 0, 0, Math.PI*2); ctx.fill();
 
-            ctx.fillStyle = '#ffe0bd'; ctx.beginPath(); ctx.arc(256, 220, 60, 0, Math.PI*2); ctx.fill();
-            ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(235, 210, 8, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(277, 210, 8, 0, Math.PI*2); ctx.fill();
-            ctx.fillStyle = '#ffaaaa'; ctx.beginPath(); ctx.arc(220, 225, 10, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(292, 225, 10, 0, Math.PI*2); ctx.fill();
-            ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(256, 230, 10, 0, Math.PI, false); ctx.stroke();
+            // 臉部
+            ctx.fillStyle = '#ffe0bd'; ctx.beginPath(); ctx.arc(256, 220, 70, 0, Math.PI*2); ctx.fill();
+            
+            // 眼睛
+            ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(230, 210, 10, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(282, 210, 10, 0, Math.PI*2); ctx.fill();
+            
+            // 腮紅
+            ctx.fillStyle = '#ffaaaa'; ctx.beginPath(); ctx.arc(210, 230, 12, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(302, 230, 12, 0, Math.PI*2); ctx.fill();
+            
+            // 嘴巴
+            ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(256, 235, 12, 0, Math.PI, false); ctx.stroke();
 
+            // 額頭 "L"
+            ctx.fillStyle = '#ff0000'; 
+            ctx.font = 'bold 100px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText("L", 256, 140); 
+
+            // 身體細節
             ctx.fillStyle = '#4e342e'; 
-            for(let i=0; i<6; i++) {
-                const x = 200 + Math.random() * 112;
+            for(let i=0; i<8; i++) {
+                const x = 150 + Math.random() * 212; 
                 const y = 300 + Math.random() * 100;
                 ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x+10, y+15); ctx.lineTo(x-10, y+15); ctx.fill();
             }
-            ctx.beginPath(); ctx.moveTo(256, 350); ctx.lineTo(280, 390); ctx.lineTo(232, 390); ctx.fill();
-            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(245, 380, 3, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(267, 380, 3, 0, Math.PI*2); ctx.fill();
 
+            // 手部
             ctx.fillStyle = '#fff'; 
-            ctx.beginPath(); ctx.arc(150, 320, 20, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(362, 320, 20, 0, Math.PI*2); ctx.fill();
-            ctx.beginPath(); ctx.ellipse(220, 420, 25, 15, 0, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(292, 420, 25, 15, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(80, 300, 40, 0, Math.PI*2); ctx.fill(); 
+            ctx.beginPath(); ctx.arc(432, 300, 40, 0, Math.PI*2); ctx.fill();
+
+            // 腳
+            ctx.beginPath(); ctx.ellipse(180, 420, 35, 20, 0, 0, Math.PI*2); ctx.fill(); 
+            ctx.beginPath(); ctx.ellipse(332, 420, 35, 20, 0, 0, Math.PI*2); ctx.fill();
 
             return new THREE.CanvasTexture(canvas);
         }
 
-        // 簡單的雲朵貼圖
         function generateCloudTexture() {
             const size = 128;
             const canvas = document.createElement('canvas');
             canvas.width = size; canvas.height = size;
             const ctx = canvas.getContext('2d');
-            
             ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
             ctx.beginPath();
             ctx.arc(64, 64, 40, 0, Math.PI*2);
@@ -322,12 +392,10 @@
             clock = new THREE.Clock();
             scene = new THREE.Scene();
             
-            // ★★★ 設定場景：藍天白雲 ★★★
-            const skyColor = new THREE.Color(0x87CEEB); // Sky Blue
+            const skyColor = new THREE.Color(0x87CEEB); 
             scene.background = skyColor;
             scene.fog = new THREE.Fog(skyColor, 50, SPAWN_DISTANCE);
 
-            // 調整攝影機位置：朝向 Z 正向
             camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
             camera.position.set(0, 3, -7); 
             camera.lookAt(0, 0, 10); 
@@ -337,13 +405,12 @@
             gameContainer.appendChild(renderer.domElement);
 
             playerTexture = generatePlayerTexture();
-            enemyTexture = generateEnemyTexture();
+            enemyTexture = generateEnemyTexture(); 
             cloudTexture = generateCloudTexture();
 
-            createEnvironment(); // 地板與雲
+            createEnvironment(); 
             createPlayer();
             
-            // --- 事件監聽 ---
             window.addEventListener('resize', onWindowResize, false);
             
             window.addEventListener('mousedown', onMouseDown, false);
@@ -361,27 +428,55 @@
             btnHard.addEventListener('click', (e) => { e.stopPropagation(); startGame('hard'); });
             btnRestart.addEventListener('click', (e) => { e.stopPropagation(); resetMenu(); });
 
+            // 拉桿事件
+            hitboxSlider.addEventListener('input', (e) => {
+                playerHitWidth = parseFloat(e.target.value);
+                hitboxValue.innerText = playerHitWidth.toFixed(1);
+                updatePlayerHitboxVisual();
+            });
+
             renderer.setAnimationLoop(gameLoop);
         }
+
+        // ==========================================
+        // 判定框視覺化助手
+        // ==========================================
+        function createWireframeBox(width, height, depth, color) {
+            // 使用 LineSegments 來繪製框框，比 BoxHelper 更好控制尺寸
+            const geometry = new THREE.BoxGeometry(1, 1, 1);
+            const edges = new THREE.EdgesGeometry(geometry);
+            // 製作虛線效果
+            const lineGeometry = new THREE.BufferGeometry();
+            // EdgesGeometry 轉為可支援虛線的 LineSegments 需要處理，這裡用簡單的 LineBasicMaterial 
+            // 為了效能和簡單，我們直接畫實線框，但顏色區分
+            const material = new THREE.LineBasicMaterial({ color: color });
+            const box = new THREE.LineSegments(edges, material);
+            box.scale.set(width, height, depth);
+            return box;
+        }
+        
+        // 為了虛線效果，我們可以手動創建虛線材質的 Box (進階)，
+        // 但為了單一檔案穩定性，使用不同顏色的實線框框就很清楚了。
 
         // ==========================================
         // 場景物件
         // ==========================================
 
         function createEnvironment() {
-            // 1. 柏油路 (深灰色)
+            // 三線道
             const canvas = document.createElement('canvas');
-            canvas.width = 64; canvas.height = 64;
+            canvas.width = 512; canvas.height = 128;
             const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#333333'; ctx.fillRect(0,0,64,64); // 深灰底
-            ctx.fillStyle = '#444444'; ctx.fillRect(0,0,64,4); // 微微的紋理
-            ctx.fillStyle = '#ffffff'; ctx.fillRect(21, 0, 2, 20); ctx.fillRect(42, 0, 2, 20); // 白線
+            
+            ctx.fillStyle = '#333333'; ctx.fillRect(0,0,512,128); 
+            ctx.fillStyle = '#ffffff'; 
+            const lane1X = 512 / 3; ctx.fillRect(lane1X - 5, 20, 10, 80); 
+            const lane2X = (512 / 3) * 2; ctx.fillRect(lane2X - 5, 20, 10, 80); 
 
             const texture = new THREE.CanvasTexture(canvas);
             texture.wrapS = THREE.RepeatWrapping;
             texture.wrapT = THREE.RepeatWrapping;
-            texture.repeat.set(ROAD_WIDTH/2, 40); 
-            texture.magFilter = THREE.NearestFilter; 
+            texture.repeat.set(1, 40); 
 
             roadMaterial = new THREE.MeshBasicMaterial({ map: texture });
             const geometry = new THREE.PlaneGeometry(ROAD_WIDTH, SPAWN_DISTANCE * 2);
@@ -390,30 +485,21 @@
             roadMesh.position.z = SPAWN_DISTANCE / 2;
             scene.add(roadMesh);
 
-            // 2. 兩側綠色草地
             const grassGeo = new THREE.PlaneGeometry(200, SPAWN_DISTANCE * 2);
-            const grassMat = new THREE.MeshBasicMaterial({ color: 0x4CAF50 }); // Green
-            
-            grassMeshL = new THREE.Mesh(grassGeo, grassMat);
+            const grassMat = new THREE.MeshBasicMaterial({ color: 0x4CAF50 }); 
+            const grassMeshL = new THREE.Mesh(grassGeo, grassMat);
             grassMeshL.rotation.x = -Math.PI / 2;
-            grassMeshL.position.set(-ROAD_WIDTH/2 - 100, -0.1, SPAWN_DISTANCE/2); // 稍微低於路面
+            grassMeshL.position.set(-ROAD_WIDTH/2 - 100, -0.1, SPAWN_DISTANCE/2); 
             scene.add(grassMeshL);
-
-            grassMeshR = grassMeshL.clone();
+            const grassMeshR = grassMeshL.clone();
             grassMeshR.position.x = ROAD_WIDTH/2 + 100;
             scene.add(grassMeshR);
 
-            // 3. 天空中的雲
             for(let i=0; i<10; i++) {
                 const mat = new THREE.SpriteMaterial({ map: cloudTexture, transparent: true, opacity: 0.7 });
                 const cloud = new THREE.Sprite(mat);
                 cloud.scale.set(10, 10, 1);
-                // 隨機分佈
-                cloud.position.set(
-                    (Math.random() - 0.5) * 100,
-                    15 + Math.random() * 10, // 高度
-                    Math.random() * SPAWN_DISTANCE
-                );
+                cloud.position.set((Math.random() - 0.5) * 100, 15 + Math.random() * 10, Math.random() * SPAWN_DISTANCE);
                 scene.add(cloud);
                 clouds.push(cloud);
             }
@@ -425,24 +511,48 @@
             playerSprite.scale.set(2.5, 2.5, 1); 
             playerSprite.position.set(0, GROUND_Y, 0); 
             scene.add(playerSprite);
+
+            // ★★★ 主角判定框視覺化 (青色) ★★★
+            playerBoxHelper = createWireframeBox(playerHitWidth, PLAYER_HIT_HEIGHT, PLAYER_HIT_DEPTH, 0x00ffff);
+            scene.add(playerBoxHelper);
+        }
+        
+        function updatePlayerHitboxVisual() {
+            if(playerBoxHelper) {
+                playerBoxHelper.scale.set(playerHitWidth, PLAYER_HIT_HEIGHT, PLAYER_HIT_DEPTH);
+            }
+            // 為了讓主角視覺上填滿判定框，我們可以稍微調整 Sprite 的大小來匹配拉桿
+            // 假設判定框寬度變化，Sprite 寬度也跟著微調 (可選，但這樣會更直觀)
+            if(playerSprite) {
+                // 基礎寬度 2.5，隨判定框寬度比例縮放
+                // 這裡我們只微調 X 軸縮放
+                const newScale = 2.0 + (playerHitWidth * 0.5); 
+                playerSprite.scale.set(newScale, 2.5, 1);
+            }
         }
 
         function createEnemy(laneIndex) {
             const material = new THREE.SpriteMaterial({ map: enemyTexture });
             const enemy = new THREE.Sprite(material);
-            enemy.scale.set(4.5, 4.5, 1); // 巨大化
+            enemy.scale.set(7.0, 7.0, 1); 
             
             const xPos = (laneIndex - 1) * LANE_WIDTH;
-            enemy.position.set(xPos, 2.25, SPAWN_DISTANCE);
+            enemy.position.set(xPos, 3.5, SPAWN_DISTANCE); 
             
             enemy.userData = {
                 initX: xPos,
                 jitterPhase: Math.random() * Math.PI * 2, 
                 jitterSpeedMulti: 1 + Math.random() 
             };
-
+            
             scene.add(enemy);
             enemies.push(enemy);
+
+            // ★★★ 怪物判定框視覺化 (黃色) ★★★
+            const box = createWireframeBox(ENEMY_HIT_WIDTH, ENEMY_HIT_HEIGHT, ENEMY_HIT_DEPTH, 0xffff00);
+            scene.add(box);
+            // 將框框連結到怪物物件上，方便管理
+            enemy.userData.boxHelper = box;
         }
 
         // ==========================================
@@ -455,48 +565,22 @@
                 isJumping = true;
             }
         }
-
-        function onMouseDown(e) { 
-            if(gameState === 'playing' && e.target !== btnJump) { 
-                isDragging = true; 
-                previousMouseX = e.clientX; 
-            } 
-        }
-        function onTouchStartMove(e) { 
-            if(gameState === 'playing' && e.target !== btnJump) { 
-                isDragging = true; 
-                for(let i=0; i<e.touches.length; i++) {
-                    if(e.touches[i].target !== btnJump) {
-                        previousMouseX = e.touches[i].clientX;
-                        break;
-                    }
-                }
-            } 
-        }
-        function onMouseUp() { isDragging = false; }
         
+        // ... (滑鼠/觸控邏輯保持不變) ...
+        function onMouseDown(e) { if(gameState === 'playing' && e.target !== btnJump && e.target !== hitboxSlider) { isDragging = true; previousMouseX = e.clientX; } }
+        function onTouchStartMove(e) { if(gameState === 'playing' && e.target !== btnJump && e.target !== hitboxSlider) { isDragging = true; for(let i=0; i<e.touches.length; i++) { if(e.touches[i].target !== btnJump && e.touches[i].target !== hitboxSlider) { previousMouseX = e.touches[i].clientX; break; } } } }
+        function onMouseUp() { isDragging = false; }
         function onMouseMove(e) { movePlayerInput(e.clientX); }
-        function onTouchMove(e) { 
-             if(gameState !== 'playing') return;
-             for(let i=0; i<e.touches.length; i++) {
-                 if(e.touches[i].target !== btnJump) {
-                     movePlayerInput(e.touches[i].clientX);
-                     break;
-                 }
-             }
-        }
+        function onTouchMove(e) { if(gameState !== 'playing') return; for(let i=0; i<e.touches.length; i++) { if(e.touches[i].target !== btnJump && e.touches[i].target !== hitboxSlider) { movePlayerInput(e.touches[i].clientX); break; } } }
 
-        // ★★★ 修正移動方向：由於攝影機看向 Z 正向，X軸是反的，這裡改用減法修正 ★★★
         function movePlayerInput(clientX) {
             if (!isDragging) return;
             const deltaX = clientX - previousMouseX;
             previousMouseX = clientX;
             
             const sensitivity = 0.05;
-            // 原本是 +=，現在改為 -=，使螢幕右移對應主角右移
             playerSprite.position.x -= deltaX * sensitivity;
-
-            const boundary = ROAD_WIDTH / 2 - 1;
+            const boundary = PLAYER_BOUNDARY;
             playerSprite.position.x = Math.max(-boundary, Math.min(boundary, playerSprite.position.x));
         }
 
@@ -507,31 +591,37 @@
         function startGame(mode) {
             gameMode = mode;
             gameState = 'playing';
-            
+            bgm.play().catch(e => console.log("Audio play failed:", e));
             overlayScreen.style.display = 'none'; 
             startMenu.classList.add('hidden');
             gameOverMenu.classList.add('hidden');
             btnRestart.style.display = 'none';
-            
             elapsedTime = 0;
             currentWorldSpeed = BASE_SPEED;
-            
+            lastSpawnTime = -999; 
             playerSprite.position.x = 0;
             playerY = GROUND_Y;
             playerVelocityY = 0;
             isJumping = false;
             playerSprite.position.y = playerY;
-
             uiMode.innerText = mode.toUpperCase();
             
-            enemies.forEach(e => scene.remove(e));
+            // 清理舊敵人
+            enemies.forEach(e => {
+                scene.remove(e);
+                if(e.userData.boxHelper) scene.remove(e.userData.boxHelper);
+            });
             enemies = [];
+            
+            // 初始化拉桿數值
+            updatePlayerHitboxVisual();
             
             clock.start();
         }
 
         function resetMenu() {
             gameState = 'start';
+            bgm.pause(); bgm.currentTime = 0;
             overlayScreen.style.display = 'flex';
             gameOverMenu.classList.add('hidden');
             startMenu.classList.remove('hidden');
@@ -551,29 +641,20 @@
 
         function gameLoop() {
             const delta = clock.getDelta();
-
             if (gameState === 'playing') {
                 elapsedTime += delta;
-                
                 updatePhysics(delta);
                 updateDifficulty(delta);
-                
-                // 地板滾動
                 roadMaterial.map.offset.y -= currentWorldSpeed * delta * 0.05;
-                
-                // 雲朵簡單移動效果
                 clouds.forEach(c => {
                     c.position.z -= (currentWorldSpeed * 0.5) * delta;
                     if(c.position.z < -10) c.position.z = SPAWN_DISTANCE;
                 });
-
                 spawnManager(elapsedTime);
                 updateEnemies(delta);
-
                 uiTimer.innerText = elapsedTime.toFixed(1) + "s";
                 uiSpeed.innerText = Math.round(currentWorldSpeed * 3) + " KMH";
             }
-
             renderer.render(scene, camera);
         }
 
@@ -581,13 +662,19 @@
             if (isJumping) {
                 playerVelocityY -= GRAVITY * delta;
                 playerY += playerVelocityY * delta;
-
                 if (playerY <= GROUND_Y) {
                     playerY = GROUND_Y;
                     playerVelocityY = 0;
                     isJumping = false;
                 }
                 playerSprite.position.y = playerY;
+            }
+            
+            // 更新主角判定框的位置
+            if(playerBoxHelper) {
+                playerBoxHelper.position.copy(playerSprite.position);
+                // Box 中心點修正：Sprite 中心在底部，但 Box 中心在幾何中心
+                playerBoxHelper.position.y += PLAYER_HIT_HEIGHT / 2;
             }
         }
 
@@ -603,7 +690,6 @@
         function spawnManager(time) {
             let interval = 2.0 * (BASE_SPEED / currentWorldSpeed);
             if (gameMode === 'hard') interval *= 0.9; 
-
             if (time - lastSpawnTime > interval) {
                 const lane = Math.floor(Math.random() * 3); 
                 createEnemy(lane);
@@ -612,37 +698,61 @@
         }
 
         function updateEnemies(delta) {
-            const hitWidth = 2.0; 
-            const hitDepth = 1.0; 
-            const enemyTopY = 4.0; 
-
             for (let i = enemies.length - 1; i >= 0; i--) {
                 const enemy = enemies[i];
                 enemy.position.z -= currentWorldSpeed * delta;
 
-                // ★★★ 修正 Hard 模式：將頻率與速度減半 ★★★
                 if (gameMode === 'hard') {
-                    // 原本是 3 + ..., 現在減半為 1.5 + ...
-                    const jitterFreq = 1.5 + (elapsedTime * 0.05); 
+                    const jitterFreq = 0.7 + (elapsedTime * 0.02); 
                     const amplitude = 3.5; 
-                    
                     const offsetX = Math.sin(elapsedTime * jitterFreq * enemy.userData.jitterSpeedMulti + enemy.userData.jitterPhase) * amplitude;
-                    
                     enemy.position.x = enemy.userData.initX + offsetX;
-                    
                     const limit = ROAD_WIDTH/2;
                     enemy.position.x = Math.max(-limit, Math.min(limit, enemy.position.x));
                 }
+                
+                // 更新怪物判定框位置
+                if(enemy.userData.boxHelper) {
+                    enemy.userData.boxHelper.position.copy(enemy.position);
+                    // 修正 Y 軸中心
+                    // 怪物貼圖中心在 3.5，判定框高 5.0，所以中心在 2.5
+                    // 但我們希望判定框貼地，怪物的 Sprite 底部是 0 (視覺上)
+                    // 所以判定框中心 = 怪物位置 Y (3.5) - (Scale 7.0 / 2) + (HitHeight 5.0 / 2) ?
+                    // 簡化：怪物位置就是 Sprite 中心。
+                    // 我們讓 Box 跟隨怪物中心即可，但微調 Y
+                    enemy.userData.boxHelper.position.y = enemy.position.y - 0.5; 
+                }
 
-                if (Math.abs(enemy.position.z - playerSprite.position.z) < hitDepth) {
-                    if (Math.abs(enemy.position.x - playerSprite.position.x) < hitWidth) {
-                        if (playerSprite.position.y < enemyTopY) {
-                            gameOver();
-                        }
+                // ★★★ 視覺化碰撞邏輯 ★★★
+                // 不再使用寫死的 hitWidth，而是檢測兩個 Box 是否重疊 (AABB 邏輯簡化版)
+                const pMinX = playerSprite.position.x - playerHitWidth/2;
+                const pMaxX = playerSprite.position.x + playerHitWidth/2;
+                const pMinZ = playerSprite.position.z - PLAYER_HIT_DEPTH/2;
+                const pMaxZ = playerSprite.position.z + PLAYER_HIT_DEPTH/2;
+                
+                const eMinX = enemy.position.x - ENEMY_HIT_WIDTH/2;
+                const eMaxX = enemy.position.x + ENEMY_HIT_WIDTH/2;
+                const eMinZ = enemy.position.z - ENEMY_HIT_DEPTH/2;
+                const eMaxZ = enemy.position.z + ENEMY_HIT_DEPTH/2;
+                
+                // X 軸重疊 check
+                const overlapX = (pMinX < eMaxX && pMaxX > eMinX);
+                // Z 軸重疊 check
+                const overlapZ = (pMinZ < eMaxZ && pMaxZ > eMinZ);
+                
+                // 高度判定 (如果主角跳得夠高，且判定框底部高於怪物判定框頂部)
+                // 這裡簡化：只要跳躍高度 < 怪物高度 就死
+                const playerBottomY = playerSprite.position.y;
+                const enemyTopY = 6.0; // 怪物判定高度頂點
+
+                if (overlapZ && overlapX) {
+                    if (playerBottomY < enemyTopY) {
+                        gameOver();
                     }
                 }
 
                 if (enemy.position.z < -10) {
+                    if(enemy.userData.boxHelper) scene.remove(enemy.userData.boxHelper);
                     scene.remove(enemy);
                     enemies.splice(i, 1);
                 }
